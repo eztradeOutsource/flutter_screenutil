@@ -44,7 +44,19 @@ void main() {
   });
 
   group('[Test overflow]', () {
+    // Fork: điện thoại dọc / màn lớn scale đều theo rate cố định 375x812 của app,
+    // nên kiểm tra overflow với designSize 375x812.
+    const uiSize = Size(375, 812);
+    // Mặc định surface test là 800x600 (landscape >= 600) → rơi vào khung tablet ngang của fork,
+    // nên dùng kích thước điện thoại để kiểm tra logic scale cũ.
+    void usePhoneSurface(WidgetTester tester) {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
     testWidgets('Test overflow width', (tester) async {
+      usePhoneSurface(tester);
       await tester.pumpWidget(ScreenUtilInit(
         designSize: uiSize,
         child: MaterialApp(home: WidgetTest(width: () => uiSize.width.w)),
@@ -58,6 +70,7 @@ void main() {
     });
 
     testWidgets('Test overflow height', (tester) async {
+      usePhoneSurface(tester);
       await tester.pumpWidget(ScreenUtilInit(
         designSize: uiSize,
         child: MaterialApp(home: WidgetTest(height: () => uiSize.height.h)),
@@ -127,5 +140,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(focusNode.hasFocus, true);
     expect(buildCountNotifier.value, 1);
+  });
+
+  testWidgets('man ngang thap 1005x600: screenHeight khong vuot chieu cao man', (tester) async {
+    tester.view.physicalSize = const Size(1005, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(ScreenUtilInit(
+      designSize: const Size(375, 812),
+      builder: (context, _) => const MaterialApp(home: SizedBox()),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(ScreenUtil().screenHeight <= 600 + 1e-6, isTrue);
   });
 }

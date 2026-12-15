@@ -21,6 +21,41 @@ class ScreenUtil {
   static bool Function() _enableScaleWH = () => true;
   static bool Function() _enableScaleText = () => true;
 
+  /// Máy có bản lề (native báo 1 lần lúc khởi động). Mặc định false.
+  static bool isFoldableDevice = false;
+
+  /// Số route đang yêu cầu chế độ wide (full màn, bỏ khung). >0 là bật.
+  static final ValueNotifier<int> wideLayoutRequests = ValueNotifier<int>(0);
+
+  static bool get wideLayoutRequested => wideLayoutRequests.value > 0;
+
+  static void requestWideLayout() => wideLayoutRequests.value++;
+
+  static void releaseWideLayout() {
+    if (wideLayoutRequests.value > 0) wideLayoutRequests.value--;
+  }
+
+  /// App đang tự xoay nội dung 90° (RotatedBox) vì hệ thống không cho xoay ngang
+  /// (vd Android 16 trên màn ≥600dp bỏ qua khóa hướng). Khi bật và màn đang dọc,
+  /// bố cục được tính như màn NGANG (đảo W/H) để bảng giá ngang dùng cạnh dài làm chiều ngang.
+  static final ValueNotifier<bool> rotatedLayout = ValueNotifier<bool>(false);
+
+  /// Nếu khác null: `.w`, `.h`, `.sp`, `.r` đều nhân với giá trị này.
+  double? _scaleOverride;
+
+  static final List<VoidCallback> _scaleListeners = [];
+  static bool _hasConfigured = false;
+  static List<double>? _lastScaleKey;
+
+  /// Đăng ký callback chạy khi hệ số scale đổi, chạy trong [configure] TRƯỚC khi rebuild cây.
+  /// Lần configure đầu tiên luôn chạy. Nếu đã configure rồi, callback được gọi ngay một lần.
+  /// Thứ tự gọi = thứ tự đăng ký.
+  static void addScaleListener(VoidCallback listener) {
+    _scaleListeners.add(listener);
+    if (_hasConfigured) listener();
+  }
+
+  static void removeScaleListener(VoidCallback listener) => _scaleListeners.remove(listener);
 
   /// UI设计中手机尺寸 , dp
   /// Size of the phone in UI Design , dp
@@ -116,6 +151,7 @@ class ScreenUtil {
     bool? splitScreenMode,
     bool? minTextAdapt,
     FontSizeResolver? fontSizeResolver,
+    double? scaleOverride,
   }) {
     try {
       if (data != null)
@@ -144,9 +180,25 @@ class ScreenUtil {
       ..fontSizeResolver = fontSizeResolver ?? _instance.fontSizeResolver
       .._minTextAdapt = minTextAdapt ?? _instance._minTextAdapt
       .._splitScreenMode = splitScreenMode ?? _instance._splitScreenMode
-      .._orientation = orientation;
+      .._orientation = orientation
+      .._scaleOverride = scaleOverride;
+
+    _notifyScaleListenersIfChanged();
 
     _instance._elementsToRebuild?.forEach((el) => el.markNeedsBuild());
+  }
+
+  static void _notifyScaleListenersIfChanged() {
+    final key = [_instance.scaleWidth, _instance.scaleHeight, _instance.scaleText];
+    final last = _lastScaleKey;
+    final changed = !_hasConfigured || last == null || last[0] != key[0] || last[1] != key[1] || last[2] != key[2];
+    _hasConfigured = true;
+    _lastScaleKey = key;
+    if (changed) {
+      for (final l in List<VoidCallback>.of(_scaleListeners)) {
+        l();
+      }
+    }
   }
 
   /// Initializing the library.
@@ -158,8 +210,10 @@ class ScreenUtil {
     FontSizeResolver? fontSizeResolver,
   }) {
     final view = View.maybeOf(context);
+    final layout = view != null ? getSizeApp(context) : null;
     return configure(
-      data: view != null ? MediaQueryData.fromView(view).copyWith(size: getSizeApp(context).sizeApp) : null,
+      data: view != null ? MediaQueryData.fromView(view).copyWith(size: layout!.sizeApp) : null,
+      scaleOverride: layout?.scaleOverride,
       designSize: designSize,
       splitScreenMode: splitScreenMode,
       minTextAdapt: minTextAdapt,
@@ -215,15 +269,15 @@ class ScreenUtil {
 
   /// 实际尺寸与UI设计的比例
   /// The ratio of actual width to UI design
-  double get scaleWidth => !_enableScaleWH() ? 1 : screenWidth / _uiSize.width;
+  double get scaleWidth => !_enableScaleWH() ? 1 : (_scaleOverride ?? screenWidth / _uiSize.width);
 
   /// The ratio of actual height to UI design
   double get scaleHeight =>
-      !_enableScaleWH() ? 1 : (_splitScreenMode ? max(screenHeight, 700) : screenHeight) /
-      _uiSize.height;
+      !_enableScaleWH() ? 1 : (_scaleOverride ?? (_splitScreenMode ? max(screenHeight, 700) : screenHeight) /
+      _uiSize.height);
 
   double get scaleText =>
-      !_enableScaleText() ? 1 : (_minTextAdapt ? min(scaleWidth, scaleHeight) : scaleWidth);
+      !_enableScaleText() ? 1 : (_scaleOverride ?? (_minTextAdapt ? min(scaleWidth, scaleHeight) : scaleWidth));
 
   /// 根据UI设计的设备宽度适配
   /// 高度也可以根据这个来做适配可以保证不变形,比如你想要一个正方形的时候.
